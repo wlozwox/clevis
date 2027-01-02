@@ -135,8 +135,8 @@ export function DigestCard({ orgLogin }: { orgLogin: string }) {
                 {address}
               </label>
             ))}
-            {/* A stored address that stopped being a verified member would make every later save fail
-                validation, so it stays listed (checked) until the admin unchecks it. */}
+            {/* A stored address that stopped being a verified member gets no digest, but it is still saved
+                with every change, so it stays listed (checked) until the admin unchecks it. */}
             {(chosen ?? [])
               .filter((address) => !data.available_recipients.includes(address))
               .map((address) => (

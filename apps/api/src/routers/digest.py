@@ -91,8 +91,11 @@ def set_digest_settings(
         chosen = None if body.recipients is None else sorted({str(r).lower() for r in body.recipients})
         if chosen is not None:
             # Recipients must be people who can already see this org's data, like email alert destinations.
+            # An address that is already stored may stay after its owner left: refusing it would block every
+            # other change to the list, and the sweep skips it when it sends.
             allowed = notifications.verified_member_emails(db, org.tenant_id)
-            outside = [r for r in chosen if r not in allowed]
+            stored = {str(r).lower() for r in (org.digest_recipients or [])}
+            outside = [r for r in chosen if r not in allowed and r not in stored]
             if outside:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,

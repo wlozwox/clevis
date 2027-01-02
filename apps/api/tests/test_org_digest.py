@@ -122,6 +122,22 @@ def test_a_chosen_recipient_who_is_no_longer_a_verified_member_is_dropped(db, ac
     assert digest_sweep.recipients_for(db, acme["org"].tenant_id, acme["org"].digest_recipients) == ["digest-member@e.com"]
 
 
+def test_stored_recipients_who_left_do_not_block_other_changes(db, acme):
+    acme["org"].digest_recipients = ["Gone1@example.com", "digest-member@e.com", "gone2@example.com"]
+    db.commit()
+    with _instance("weekly"):
+        client = _client(db, acme["admin"])
+        one_removed = client.put("/orgs/acme/digest", json={"recipients": ["digest-member@e.com", "gone1@example.com"]})
+        re_added = client.put("/orgs/acme/digest", json={"recipients": ["digest-member@e.com", "gone2@example.com"]})
+        last_removed = client.put("/orgs/acme/digest", json={"recipients": ["digest-member@e.com"]})
+    assert one_removed.status_code == 200, one_removed.text
+    assert one_removed.json()["recipients"] == ["digest-member@e.com", "gone1@example.com"]
+    assert one_removed.json()["resolved_recipients"] == ["digest-member@e.com"]  # still gets no digest
+    # Once removed, an address has to be a verified member again to come back.
+    assert re_added.status_code == 422 and re_added.json()["detail"].endswith(": gone2@example.com")
+    assert last_removed.json()["recipients"] == ["digest-member@e.com"]
+
+
 @pytest.mark.parametrize("chosen", [None, ["digest-admin@e.com", "digest-admin2@e.com"]])
 def test_a_disabled_admin_gets_no_digest(db, acme, chosen):
     acme["org"].digest_enabled = True
