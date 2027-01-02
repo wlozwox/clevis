@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, text
 from sqlalchemy.exc import IntegrityError
@@ -152,6 +152,8 @@ def rename_personal_account(db: Session, user_id: int, new_login: str, *, instal
 # Deliveries that arrived before the installation was synced (installation.created is a no-op) are adopted
 # only while still recent: older ones are outside what the activity views would show anyway.
 ORPHAN_DELIVERY_ADOPT_DAYS = 7
+# An unsent delivery this close to the requeue sweep's age limit could pass it before the sweep retries it.
+_SWEEP_AGE_MARGIN_HOURS = 1
 
 
 def adopt_orphan_deliveries(db: Session, installation_id: int, tenant_id: int) -> int:
@@ -191,14 +193,18 @@ def _enqueue_adopted(db: Session, tenant_id: int, deliveries: list[tuple[int, st
         except Exception:
             unsent = [d[0] for d in pending[position:]]
             logger.exception("could not enqueue %d adopted webhook deliveries of tenant %d", len(unsent), tenant_id)
-            # Hand all of them back, so the next sync of the installation adopts them again. Leaving the
-            # recent ones to the requeue sweep would strand a row that passes its age limit before it runs.
+            # The requeue sweep retries the recent ones, as they keep their tenant. Hand back those it won't
+            # pick up, or that may pass its age limit before it runs, so the next sync of the installation
+            # adopts them again.
+            sweep_cutoff = datetime.now(timezone.utc) - timedelta(
+                hours=webhook_requeue_sweep.MAX_AGE_HOURS - _SWEEP_AGE_MARGIN_HOURS
+            )
             db.execute(
                 text(
                     "UPDATE webhook_deliveries SET tenant_id = NULL WHERE id = ANY(:ids) "
-                    "AND tenant_id = :tenant_id AND status = 'queued'"
+                    "AND tenant_id = :tenant_id AND status = 'queued' AND received_at < :sweep_cutoff"
                 ),
-                {"ids": unsent, "tenant_id": tenant_id},
+                {"ids": unsent, "tenant_id": tenant_id, "sweep_cutoff": sweep_cutoff},
             )
             db.commit()
             return

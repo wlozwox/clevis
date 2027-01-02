@@ -293,9 +293,9 @@ def test_adoption_with_redis_down_leaves_every_delivery_retryable(db):
 
     assert client.xadd.call_count == 2  # no further attempts while Redis is down
     db.expire_all()
-    # Everything that was not sent waits for the next sync.
+    # The requeue sweep retries "fresh", which keeps its tenant. The others wait for the next sync.
     assert {d.delivery_id: d.tenant_id for d in db.query(WebhookDelivery).all()} == {
-        "sent": tenant_id, "fresh": None, "aging": None, "old": None,
+        "sent": tenant_id, "fresh": tenant_id, "aging": None, "old": None,
     }
     assert {d.status for d in db.query(WebhookDelivery).all()} == {"queued"}
 
@@ -303,7 +303,7 @@ def test_adoption_with_redis_down_leaves_every_delivery_retryable(db):
     with patch("src.repositories.installation_repo.get_redis_client", return_value=client):
         _connect_installation_7(db)
     assert [call.args[1]["delivery_row_id"] for call in client.xadd.call_args_list] == [
-        ids["fresh"], ids["aging"], ids["old"],
+        ids["aging"], ids["old"],
     ]
 
 
